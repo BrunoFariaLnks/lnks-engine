@@ -1,4 +1,7 @@
 #include "qmlbackend.h"
+#include "lnks.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "qmlsettings.h"
 #include "qmlmainwindow.h"
 #include "streamsession.h"
@@ -945,6 +948,11 @@ void QmlBackend::startSession(bool emit_session_changed)
         }
         teardownSession();
         emit sessionChanged(nullptr);
+        if (Lnks::Active()) {
+            Lnks::Event("start_failed", {{"error", QString::fromUtf8(e.what())}});
+            QMetaObject::invokeMethod(qGuiApp, [] { QCoreApplication::exit(4); }, Qt::QueuedConnection);
+            return;
+        }
         emit error(tr("Stream failed"), tr("Failed to start Stream Session: %1").arg(e.what()));
         return;
     }
@@ -1116,6 +1124,11 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     try {
         session = new StreamSession(session_info, this);
     } catch (const Exception &e) {
+        if (Lnks::Active()) {
+            Lnks::Event("start_failed", {{"error", QString::fromUtf8(e.what())}});
+            QMetaObject::invokeMethod(qGuiApp, [] { QCoreApplication::exit(4); }, Qt::QueuedConnection);
+            return;
+        }
         emit error(tr("Stream failed"), tr("Failed to initialize Stream Session: %1").arg(e.what()));
         return;
     }
@@ -1164,7 +1177,10 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         if (session != session_for_connections)
             return;
 
-        if (chiaki_quit_reason_is_error(reason)) {
+        if (Lnks::Active()) {
+            Lnks::Event("quit", {{"reason", QString::fromUtf8(chiaki_quit_reason_string(reason))},
+                                 {"error", chiaki_quit_reason_is_error(reason)}, {"detail", reason_str}});
+        } else if (chiaki_quit_reason_is_error(reason)) {
             QString m = tr("Chiaki Session has quit") + ":\n" + chiaki_quit_reason_string(reason);
             if (!reason_str.isEmpty())
                 m += "\n" + tr("Reason") + ": \"" + reason_str + "\"";
@@ -1198,7 +1214,11 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     connect(session, &StreamSession::LoginPINRequested, this, [this, connect_info](bool incorrect) {
         if (!connect_info.initial_login_pin.isEmpty() && incorrect == false)
             session->SetLoginPIN(connect_info.initial_login_pin);
-        else
+        else if (Lnks::Active()) {
+            // LNKS asks for the passcode in its own screen and starts the engine again with --passcode.
+            Lnks::Event("login_pin", {{"incorrect", incorrect || !connect_info.initial_login_pin.isEmpty()}});
+            QMetaObject::invokeMethod(qGuiApp, [] { QCoreApplication::exit(3); }, Qt::QueuedConnection);
+        } else
             emit sessionPinDialogRequested();
     });
 
@@ -1263,7 +1283,10 @@ bool QmlBackend::closeRequested()
         switch (settings->GetDisconnectAction()) {
         case DisconnectAction::Ask:
             stop = false;
-            emit sessionStopDialogRequested();
+            if (Lnks::Active())
+                stopSession(false); // LNKS asks about rest mode itself
+            else
+                emit sessionStopDialogRequested();
             break;
         case DisconnectAction::AlwaysSleep:
             session->GoToBed();
@@ -1651,6 +1674,16 @@ void QmlBackend::connectToHost(int index, QString nickname)
         else
             createSession(info);
     }
+}
+
+bool QmlBackend::lnksActive() const
+{
+    return Lnks::Active();
+}
+
+void QmlBackend::lnksEvent(const QString &name, const QString &detail)
+{
+    Lnks::Event(name, detail.isEmpty() ? QJsonObject() : QJsonObject{{"detail", detail}});
 }
 
 void QmlBackend::stopSession(bool sleep)

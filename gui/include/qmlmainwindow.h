@@ -6,6 +6,8 @@
 #include <QMutex>
 #include <QAtomicInteger>
 #include <QWindow>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QQuickWindow>
 #include <QLoggingCategory>
 #include <deque>
@@ -166,6 +168,9 @@ public slots:
     void updateVulkanDeferredSwap();
     void show();
     void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0);
+    // LNKS Engine: picture mode by name and the commands LNKS CONSOLE sends over the control pipe.
+    void setLnksMode(const QString &mode);
+    QJsonObject lnksControl(const QString &cmd, const QJsonValue &value);
 
     AVBufferRef *vulkanHwDeviceCtx();
 
@@ -303,6 +308,10 @@ private:
     bool amd_card = false;
     bool nvidia_card = false;
     bool direct_stream = false;
+    bool start_fullscreen = false;
+    bool lnks_waiting_first_frame = false;
+    int lnks_fill_mode = -1;
+    const struct pl_hook *lnks_hooks[4] = {};
     std::atomic<qint64> queue_pts_origin_cached_us = -1;
     uint64_t next_frame_target_us = 0;
     double last_throttle_interval_s = 0.0;

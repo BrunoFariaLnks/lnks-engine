@@ -346,6 +346,7 @@ class StreamSession : public QObject
 		void ToggleMute();
 		void SetLoginPIN(const QString &pin);
 		void GoHome();
+		void PressButton(uint32_t button); // LNKS Engine: tap one controller button
 		QString GetHost() { return host; }
 		bool GetConnected() { return connected; }
 		double GetMeasuredBitrate()	{ return measured_bitrate; }

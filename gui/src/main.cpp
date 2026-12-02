@@ -19,6 +19,7 @@ int main(int argc, char *argv[]) { return real_main(argc, argv); }
 #include <controllermanager.h>
 #include <discoverymanager.h>
 #include <qmlmainwindow.h>
+#include <lnks.h>
 #include <QApplication>
 #include <QtTypes>
 
@@ -76,7 +77,7 @@ int real_main(int argc, char *argv[])
 	QGuiApplication::setOrganizationName("Chiaki");
 	QGuiApplication::setApplicationName("Chiaki");
 	QGuiApplication::setApplicationVersion(CHIAKI_VERSION);
-	QGuiApplication::setApplicationDisplayName("chiaki-ng");
+	QGuiApplication::setApplicationDisplayName("LNKS Console");
 #if defined(Q_OS_MACOS)
 	// Use a plain CAMetalLayer for Vulkan windows. Qt's own layer presents in step with each
 	// live resize, but our swapchain presents from the render thread, so every resize step
@@ -189,6 +190,18 @@ int real_main(int argc, char *argv[])
 	QCommandLineOption stretch_option("stretch", "Start window in fullscreen stretched to fit screen [distorts aspect ratio to fill screen] (only for use with stream command).");
 	parser.addOption(stretch_option);
 
+	// LNKS Engine picture modes (each also means fullscreen) and the LNKS CONSOLE control pipe.
+	QCommandLineOption smartfill_option("smartfill", "LNKS: Smart Fill. Sharp natural centre, sides filled with the game's own soft light. Fullscreen.");
+	parser.addOption(smartfill_option);
+	QCommandLineOption memory_option("smartfill-memory", "LNKS: Smart Fill+ Memory (experimental). The side fill follows the camera. Fullscreen.");
+	parser.addOption(memory_option);
+	QCommandLineOption ambient_option("ambient", "LNKS: Ambient. Untouched 16:9 centre, sides glow with the game's colours. Fullscreen.");
+	parser.addOption(ambient_option);
+	QCommandLineOption panorama_option("panorama", "LNKS: Panorama. Fills the screen, centre near 1:1, edges widened most. Fullscreen.");
+	parser.addOption(panorama_option);
+	QCommandLineOption control_pipe_option("control-pipe", "LNKS: live control over the Windows named pipe \\\\.\\pipe\\<name>.", "name");
+	parser.addOption(control_pipe_option);
+
 	QCommandLineOption passcode_option("passcode", "Automatically send your PlayStation login passcode (only affects users with a login passcode set on their PlayStation console).", "passcode");
 	parser.addOption(passcode_option);
 
@@ -204,7 +217,7 @@ int real_main(int argc, char *argv[])
 		settings.SetCurrentProfile(parser.value(profile_option));
 	Settings alt_settings(parser.isSet(profile_option) ? "" : settings.GetCurrentProfile());
 	if(!settings.GetCurrentProfile().isEmpty())
-		QGuiApplication::setApplicationDisplayName(QString("chiaki-ng:%1").arg(settings.GetCurrentProfile()));
+		QGuiApplication::setApplicationDisplayName(QString("LNKS Console:%1").arg(settings.GetCurrentProfile()));
 	bool use_alt_settings = false;
 	if(!parser.isSet(profile_option))
 		use_alt_settings = true;
@@ -283,10 +296,25 @@ int real_main(int argc, char *argv[])
 				return 1;
 			}
 		}
-		if ((parser.isSet(stretch_option) && (parser.isSet(zoom_option) || parser.isSet(fullscreen_option))) || (parser.isSet(zoom_option) && parser.isSet(fullscreen_option)))
+		QString lnks_mode;
+		int picture_flags = 0;
+		const QList<QPair<const QCommandLineOption *, QString>> picture_options = {
+			{&fullscreen_option, "original"}, {&zoom_option, "zoom"}, {&stretch_option, "stretch"},
+			{&smartfill_option, "smartfill"}, {&memory_option, "memory"}, {&ambient_option, "ambient"}, {&panorama_option, "panorama"}};
+		for (const auto &po : picture_options)
+			if (parser.isSet(*po.first)) { picture_flags++; lnks_mode = po.second; }
+		if (picture_flags > 1)
 		{
-			printf("Must choose between fullscreen, zoom or stretch option.");
+			printf("Must choose only one picture mode.");
 			return 1;
+		}
+		// LNKS CONSOLE starts the engine with an LNKS picture mode and/or its control pipe.
+		const bool lnks_fill = Lnks::FillModeIndex(lnks_mode) >= 0;
+		if (lnks_fill || parser.isSet(control_pipe_option))
+		{
+			Lnks::SetActive(true);
+			Lnks::SetStartMode(lnks_mode.isEmpty() ? QStringLiteral("smartfill") : lnks_mode);
+			Lnks::SetPipe(parser.value(control_pipe_option));
 		}
 		if(parser.value(passcode_option).isEmpty())
 		{
@@ -313,7 +341,7 @@ int real_main(int argc, char *argv[])
 				std::move(initial_login_passcode),
 				QString(),
 				false,
-				parser.isSet(fullscreen_option),
+				parser.isSet(fullscreen_option) || lnks_fill,
 				parser.isSet(zoom_option),
 				parser.isSet(stretch_option));
 

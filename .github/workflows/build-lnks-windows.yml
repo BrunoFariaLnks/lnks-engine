@@ -1,0 +1,129 @@
+name: Build LNKS Engine (Windows x64, MSYS2)
+
+on:
+  push:
+    branches: [lnks]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-lnks-engine:
+    name: Build LNKS Engine
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Disable autocrlf
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: mingw64
+          update: true
+          install: git diffutils
+          pacboy: >-
+            ca-certificates:p
+            cc:p
+            cmake:p
+            curl:p
+            fast_float:p
+            fftw:p
+            json-c:p
+            libevent:p
+            lcms2:p
+            libdovi:p
+            meson:p
+            miniupnpc:p
+            gcc:p
+            nasm:p
+            ninja:p
+            openssl:p
+            opus:p
+            pkgconf:p
+            protobuf:p
+            python:p
+            python-psutil:p
+            python-glad:p
+            python-jinja:p
+            python-pip:p
+            qt6-base:p
+            qt6-declarative:p
+            qt6-svg:p
+            shaderc:p
+            speexdsp:p
+            spirv-cross:p
+            vulkan:p
+            vulkan-headers:p
+            
+      - name: Install python protobuf and zip
+        run: |
+          pip install protobuf
+          pacman -S git make unzip zip --noconfirm
+
+      - name: Build libbplacebo
+        run: |
+          scripts/build-libplacebo-windows.sh
+        env:
+          LIBPLACEBO_VERSION: 3be579e6c7f6b421d9ac3ab4860edc437c50b3eb
+
+      - name: Setup ffmpeg
+        run: |
+          curl -LO https://github.com/streetpea/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
+          unzip ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
+          cp -a "ffmpeg-n9.0-latest-win64-gpl-shared-9.0/bin/." /mingw64/bin
+          cp -a "ffmpeg-n9.0-latest-win64-gpl-shared-9.0/include/." /mingw64/include
+          cp -a "ffmpeg-n9.0-latest-win64-gpl-shared-9.0/lib/." /mingw64/lib
+
+      - name: Build sdl2-compat
+        run: |
+          INSTALL_PREFIX=/mingw64 scripts/build-sdl2-compat.sh .
+          INSTALL_PREFIX=/mingw64 scripts/build-hidapi.sh .
+          cp /mingw64/lib/pkgconfig/sdl2-compat.pc /mingw64/lib/pkgconfig/sdl2.pc
+
+      - name: Configure chiaki-ng
+        run: |
+          cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCHIAKI_ENABLE_CLI=OFF
+
+      - name: Build chiaki-ng
+        run: |
+          cmake --build build --config Release --clean-first --target chiaki
+          
+      - name: Deploy LNKS Engine
+        run: |
+          ./scripts/deploy-windows-msys2.sh LNKS-Engine build/gui/lnks-engine.exe "${{ github.workspace }}/build/third-party/cpp-steam-tools" /mingw64 gui/src/qml
+          cp COPYING LNKS-Engine/COPYING.txt
+          cp README.md LNKS-Engine/README.md
+
+      - name: Package LNKS Engine
+        run: |
+          RELEASE_PACKAGE_FILE="lnks-engine-win_x64-portable.zip"
+          zip -r $RELEASE_PACKAGE_FILE LNKS-Engine
+          echo "RELEASE_PACKAGE_PATH=${RELEASE_PACKAGE_FILE}" >> $GITHUB_ENV
+
+      - name: Upload LNKS Engine artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: lnks-engine-win_x64-portable
+          path: ${{ env.RELEASE_PACKAGE_PATH }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish release lnks-v1
+        if: github.ref == 'refs/heads/lnks'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view lnks-v1 --repo "${{ github.repository }}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create lnks-v1 --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "LNKS Engine" --notes "Portable Windows x64 build of LNKS Engine for LNKS CONSOLE. Built from ${{ github.sha }}."
+          }
+          gh release upload lnks-v1 "${{ env.RELEASE_PACKAGE_PATH }}" --repo "${{ github.repository }}" --clobber

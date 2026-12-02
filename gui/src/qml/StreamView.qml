@@ -17,7 +17,7 @@ Item {
     property list<Item> restoreFocusItems
     readonly property bool useSeparateMenuWindow: Chiaki.window.runtimeRendererBackend === 1
     readonly property int streamMenuHeight: 200
-    readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(Chiaki.settings.audioVideoDisabled & 0x02)
+    readonly property bool streamStatsVisible: !Chiaki.lnks && Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(Chiaki.settings.audioVideoDisabled & 0x02)
     property int separateMenuX: 0
     property int separateMenuY: 0
     property int separateMenuWidth: 0
@@ -115,6 +115,7 @@ Item {
 
         property real lastToggleTime: 0
         function toggle() {
+            if (Chiaki.lnks) { Chiaki.lnksEvent("menu"); return; } // LNKS shows its own in game bar
             var now = Date.now();
             if (now - lastToggleTime < 200)
                 return;
@@ -163,8 +164,8 @@ Item {
                 anchors.centerIn: parent
                 width: 70
                 height: width
-                visible: sessionLoading
-                running: sessionLoading
+                visible: sessionLoading && !Chiaki.lnks
+                running: sessionLoading && !Chiaki.lnks
             }
 
             Label {
@@ -189,7 +190,7 @@ Item {
                             qsTr("Press %1 to open stream menu").arg(Chiaki.controllers.length ? Chiaki.settings.stringForStreamMenuShortcut() : "Ctrl+O")
                     }
                 }
-                visible: sessionLoading
+                visible: sessionLoading && !Chiaki.lnks
             }
 
             Label {

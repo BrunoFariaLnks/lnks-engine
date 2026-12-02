@@ -152,6 +152,7 @@ Item {
     }
 
     function showConfirmDialog(title, text, callback, rejectCallback = null) {
+        if (Chiaki.lnks) { Chiaki.lnksEvent("dialog", title + ": " + text); return; }
         confirmDialog.title = title;
         confirmDialog.text = text;
         confirmDialog.callback = callback;
@@ -161,6 +162,7 @@ Item {
     }
 
     function showInfoDialog(title, text) {
+        if (Chiaki.lnks) { Chiaki.lnksEvent("dialog", title + ": " + text); return; }
         infoDialog.title = title;
         infoDialog.text = text;
         infoDialog.restoreFocusItem = Window.window.activeFocusItem;
@@ -173,6 +175,7 @@ Item {
     }
 
     function showRemindDialog(title, text, remotePlay, callback) {
+        if (Chiaki.lnks) { Chiaki.lnksEvent("dialog", title + ": " + text); return; }
         remindDialog.title = title;
         remindDialog.text = text;
         remindDialog.remotePlay = remotePlay;

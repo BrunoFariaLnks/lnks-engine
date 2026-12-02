@@ -4,6 +4,11 @@
 #include "chiaki/log.h"
 #include "chiaki/time.h"
 #include "streamsession.h"
+#include "lnks.h"
+
+#include <QCursor>
+#include <QJsonObject>
+#include <QScreen>
 
 #include <qpa/qplatformnativeinterface.h>
 
@@ -2543,12 +2548,22 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
     init(connect_info.settings);
     backend->createSession(connect_info);
 
-    if (connect_info.fullscreen || connect_info.zoom || connect_info.stretch)
-        fullscreenTime();
-    if (connect_info.zoom)
-        setVideoMode(VideoMode::Zoom);
-    else if (connect_info.stretch)
-        setVideoMode(VideoMode::Stretch);
+    start_fullscreen = connect_info.fullscreen || connect_info.zoom || connect_info.stretch;
+    if (Lnks::Active()) {
+        // LNKS shows its own cover while connecting; this window appears only with the first picture.
+        lnks_waiting_first_frame = true;
+        setTitle(QStringLiteral("LNKS Console"));
+        setLnksMode(Lnks::StartMode());
+        if (!Lnks::Pipe().isEmpty())
+            new Lnks::ControlServer(Lnks::Pipe(), this);
+    } else {
+        if (start_fullscreen)
+            fullscreenTime();
+        if (connect_info.zoom)
+            setVideoMode(VideoMode::Zoom);
+        else if (connect_info.stretch)
+            setVideoMode(VideoMode::Stretch);
+    }
 
     connect(session, &StreamSession::SessionQuit, qGuiApp, &QGuiApplication::quit);
 }
@@ -2682,6 +2697,8 @@ QmlMainWindow::~QmlMainWindow()
     // User shader hooks hold a reference to the GPU (their descriptors destroy
     // buffers/textures via p->gpu), so they must be released before the GPU is.
     pl_mpv_user_shader_destroy(&fsr_hook);
+    for (auto &hook : lnks_hooks)
+        pl_mpv_user_shader_destroy(&hook);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
     if (render_backend == RenderBackend::Vulkan) {
@@ -2852,6 +2869,58 @@ void QmlMainWindow::setVideoMode(VideoMode mode)
     emit videoModeChanged();
 }
 
+void QmlMainWindow::setLnksMode(const QString &mode)
+{
+    // Fill modes keep video_mode at Normal and render stretched; see the crop step in render().
+    lnks_fill_mode = Lnks::FillModeIndex(mode);
+    if (mode == "zoom")
+        setVideoMode(VideoMode::Zoom);
+    else if (mode == "stretch")
+        setVideoMode(VideoMode::Stretch);
+    else
+        setVideoMode(VideoMode::Normal);
+}
+
+QJsonObject QmlMainWindow::lnksControl(const QString &cmd, const QJsonValue &value)
+{
+    static const QStringList modes = {"smartfill", "memory", "ambient", "panorama", "original", "zoom", "stretch"};
+    if (cmd == "mode") {
+        const QString m = value.toString();
+        if (!modes.contains(m))
+            return {{"ok", false}, {"error", "Unknown picture mode."}};
+        setLnksMode(m);
+        return {{"ok", true}};
+    }
+    if (!session)
+        return {{"ok", false}, {"error", "No stream is running."}};
+    if (cmd == "ps") {
+        session->GoHome();
+    } else if (cmd == "create") {
+        session->PressButton(CHIAKI_CONTROLLER_BUTTON_SHARE);
+    } else if (cmd == "options") {
+        session->PressButton(CHIAKI_CONTROLLER_BUTTON_OPTIONS);
+    } else if (cmd == "touchpad") {
+        session->PressButton(CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    } else if (cmd == "mic") {
+        session->ToggleMute();
+        return {{"ok", true}, {"muted", session->GetMuted()}};
+    } else if (cmd == "volume") {
+        const int v = qBound(0, value.toInt(100), 100);
+        session->SetAudioVolume(v * 128 / 100); // SDL_MIX_MAXVOLUME is 128
+    } else if (cmd == "disconnect" || cmd == "sleep") {
+        backend->stopSession(cmd == "sleep");
+    } else if (cmd == "stats") {
+        return {{"ok", true},
+                {"bitrate_mbps", session->GetMeasuredBitrate()},
+                {"packet_loss", session->GetAveragePacketLoss()},
+                {"frames_lost", session->GetFramesLost()},
+                {"dropped", dropped_frames}};
+    } else {
+        return {{"ok", false}, {"error", "Unknown command."}};
+    }
+    return {{"ok", true}};
+}
+
 float QmlMainWindow::zoomFactor() const
 {
     return zoom_factor;
@@ -2881,9 +2950,9 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     QString profile = settings->GetCurrentProfile();
     qCCritical(chiakiGui) << "Current Profile: " << profile;
     if(profile.isEmpty())
-        QGuiApplication::setApplicationDisplayName("chiaki-ng");
+        QGuiApplication::setApplicationDisplayName("LNKS Console");
     else
-        QGuiApplication::setApplicationDisplayName(QString("chiaki-ng:%1").arg(profile));
+        QGuiApplication::setApplicationDisplayName(QString("LNKS Console:%1").arg(profile));
     this->setTitle(QGuiApplication::applicationDisplayName());
 }
 
@@ -2910,10 +2979,13 @@ void QmlMainWindow::show()
         QMetaObject::invokeMethod(quick_item, "showRendererFallbackDialog",
                                   Q_ARG(QVariant, QVariant::fromValue(reason)));
     }
+    if (direct_stream && Lnks::Active())
+        return; // shown fullscreen on the first frame, see presentFrame()
+
     auto screen_size = QGuiApplication::primaryScreen()->availableSize();
     resize(screen_size);
 
-    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope")
+    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope" || (direct_stream && start_fullscreen))
         fullscreenTime();
     else
     {
@@ -3005,6 +3077,16 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
 
 void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
 {
+    if (lnks_waiting_first_frame) {
+        lnks_waiting_first_frame = false;
+        if (QScreen *screen = QGuiApplication::screenAt(QCursor::pos())) {
+            setScreen(screen);
+            setGeometry(screen->geometry());
+        }
+        fullscreenTime();
+        requestActivate();
+        Lnks::Event("first_frame");
+    }
     const qint64 present_entry_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (decoder_delivery_us > 0 && present_entry_us >= decoder_delivery_us) {
         const qint64 gui_handoff_us = present_entry_us - decoder_delivery_us;
@@ -5328,6 +5410,19 @@ renderer_backend_ready:
     this->fsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSR.glsl"));
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
+    {
+        QFile fill(QStringLiteral(":/shaders/LNKS_Fill.glsl"));
+        if (fill.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QByteArray text = fill.readAll();
+            for (int i = 0; i < 4; i++) {
+                QByteArray variant = text;
+                variant.replace("LNKS_MODE", QByteArray::number(i));
+                lnks_hooks[i] = pl_mpv_user_shader_parse(placeboGpu(), variant.constData(), static_cast<size_t>(variant.size()));
+                if (!lnks_hooks[i])
+                    qCWarning(chiakiGui) << "Failed to parse LNKS picture mode" << i;
+            }
+        }
+    }
 
 
     switch (settings->GetPlaceboPreset()) {
@@ -7500,7 +7595,7 @@ void QmlMainWindow::render()
         return;
     }
 
-    if (hint_frame) {
+    if (hint_frame && lnks_fill_mode < 0) {
         pl_rect2df crop = hint_frame->crop;
         switch (video_mode) {
         case VideoMode::Normal:
@@ -7539,10 +7634,20 @@ void QmlMainWindow::render()
                                                fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
         }
     }
-    const struct pl_hook *active_hooks[] = {fsrcnnx_hook};
+    const struct pl_hook *active_hooks[] = {fsrcnnx_hook, nullptr};
+    const struct pl_hook *lnks_hook = lnks_fill_mode >= 0 ? lnks_hooks[lnks_fill_mode] : nullptr;
+    if (!fsrcnnx_hook && lnks_hook) {
+        active_hooks[0] = lnks_hook;
+        params.hooks = active_hooks;
+        params.num_hooks = 1;
+    }
     if (fsrcnnx_hook) {
         params.hooks = active_hooks;
         params.num_hooks = 1;
+        if (lnks_hook) {
+            active_hooks[1] = lnks_hook;
+            params.num_hooks = 2;
+        }
         switch (video_preset) {
         case VideoPreset::HighQualitySpatial:
             if (fsrcnnx_hook == fsr_hook)

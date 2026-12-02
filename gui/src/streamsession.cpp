@@ -898,6 +898,16 @@ void StreamSession::GoHome()
 	chiaki_session_go_home(&session);
 }
 
+void StreamSession::PressButton(uint32_t button)
+{
+	keyboard_state.buttons |= button;
+	SendFeedbackState();
+	QTimer::singleShot(120, this, [this, button]() {
+		keyboard_state.buttons &= ~button;
+		SendFeedbackState();
+	});
+}
+
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)
 {
 	if(!mouse_touch_enabled)
