@@ -101,6 +101,8 @@ jobs:
           ./scripts/deploy-windows-msys2.sh LNKS-Engine build/gui/lnks-engine.exe "${{ github.workspace }}/build/third-party/cpp-steam-tools" /mingw64 gui/src/qml
           cp COPYING LNKS-Engine/COPYING.txt
           cp README.md LNKS-Engine/README.md
+          # what this build can do, so LNKS CONSOLE never has to run the engine just to ask
+          printf '{"build":"lnks-v3","commit":"%s","caps":["smartfill","memory","ambient","panorama","control","look","upscale"]}\n' "${{ github.sha }}" > LNKS-Engine/lnks-engine.json
 
       - name: Package LNKS Engine
         run: |
@@ -116,14 +118,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish release lnks-v2
+      - name: Publish release lnks-v3
         if: github.ref == 'refs/heads/lnks'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view lnks-v2 --repo "${{ github.repository }}" 2>$null
+          gh release view lnks-v3 --repo "${{ github.repository }}" 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create lnks-v2 --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "LNKS Engine" --notes "Portable Windows x64 build of LNKS Engine for LNKS CONSOLE. Built from ${{ github.sha }}."
+            gh release create lnks-v3 --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "LNKS Engine" --notes "Portable Windows x64 build of LNKS Engine for LNKS CONSOLE. Built from ${{ github.sha }}."
           }
-          gh release upload lnks-v2 "${{ env.RELEASE_PACKAGE_PATH }}" --repo "${{ github.repository }}" --clobber
+          gh release upload lnks-v3 "${{ env.RELEASE_PACKAGE_PATH }}" --repo "${{ github.repository }}" --clobber

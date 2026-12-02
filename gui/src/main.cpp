@@ -203,6 +203,8 @@ int real_main(int argc, char *argv[])
 	parser.addOption(panorama_option);
 	QCommandLineOption control_pipe_option("control-pipe", "LNKS: live control over the Windows named pipe \\\\.\\pipe\\<name>.", "name");
 	parser.addOption(control_pipe_option);
+	QCommandLineOption look_option("look", "LNKS: the colour look to start with, as name=value pairs separated by commas (bright, contrast, sat, vib, shadow, warm, r, g, b from -1 to 1, sharp from 0 to 1).", "values");
+	parser.addOption(look_option);
 
 	QCommandLineOption passcode_option("passcode", "Automatically send your PlayStation login passcode (only affects users with a login passcode set on their PlayStation console).", "passcode");
 	parser.addOption(passcode_option);
@@ -318,6 +320,7 @@ int real_main(int argc, char *argv[])
 			Lnks::SetStartMode(lnks_mode.isEmpty() ? QStringLiteral("smartfill") : lnks_mode);
 			Lnks::SetPipe(parser.value(control_pipe_option));
 		}
+		Lnks::SetStartLook(parser.value(look_option));
 		if(parser.value(passcode_option).isEmpty())
 		{
 			//Set to empty if it wasn't given by user.

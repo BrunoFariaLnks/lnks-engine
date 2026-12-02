@@ -171,6 +171,8 @@ public slots:
     // LNKS Engine: picture mode by name and the commands LNKS CONSOLE sends over the control pipe.
     void setLnksMode(const QString &mode);
     QJsonObject lnksControl(const QString &cmd, const QJsonValue &value);
+    // LNKS Engine Looks: the colour grade, changed live (values as in lnks.h, 0 leaves the picture alone).
+    void setLnksLook(const float values[10]);
 
     AVBufferRef *vulkanHwDeviceCtx();
 
@@ -312,6 +314,13 @@ private:
     bool lnks_waiting_first_frame = false;
     int lnks_fill_mode = -1;
     const struct pl_hook *lnks_hooks[4] = {};
+    // Looks: values wait here until the render thread copies them into the shader's live parameters.
+    const struct pl_hook *lnks_look_hook = nullptr;
+    float *lnks_look_data[10] = {}; // the shader's live parameter values, owned by the hook
+    QMutex lnks_look_mutex;
+    float lnks_look_pending[10] = {};
+    bool lnks_look_dirty = false;
+    bool lnks_look_on = false; // render thread only
     std::atomic<qint64> queue_pts_origin_cached_us = -1;
     uint64_t next_frame_target_us = 0;
     double last_throttle_interval_s = 0.0;

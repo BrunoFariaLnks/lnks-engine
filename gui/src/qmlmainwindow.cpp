@@ -2554,6 +2554,11 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
         lnks_waiting_first_frame = true;
         setTitle(QStringLiteral("LNKS Console"));
         setLnksMode(Lnks::StartMode());
+        if (!Lnks::StartLook().isEmpty()) {
+            float look[Lnks::LookCount];
+            Lnks::ParseLook(Lnks::StartLook(), look);
+            setLnksLook(look);
+        }
         if (!Lnks::Pipe().isEmpty())
             new Lnks::ControlServer(Lnks::Pipe(), this);
     } else {
@@ -2699,6 +2704,9 @@ QmlMainWindow::~QmlMainWindow()
     pl_mpv_user_shader_destroy(&fsr_hook);
     for (auto &hook : lnks_hooks)
         pl_mpv_user_shader_destroy(&hook);
+    for (auto &data : lnks_look_data)
+        data = nullptr;
+    pl_mpv_user_shader_destroy(&lnks_look_hook);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
     if (render_backend == RenderBackend::Vulkan) {
@@ -2881,6 +2889,14 @@ void QmlMainWindow::setLnksMode(const QString &mode)
         setVideoMode(VideoMode::Normal);
 }
 
+void QmlMainWindow::setLnksLook(const float values[10])
+{
+    QMutexLocker locker(&lnks_look_mutex);
+    for (int i = 0; i < Lnks::LookCount; i++)
+        lnks_look_pending[i] = values[i];
+    lnks_look_dirty = true;
+}
+
 QJsonObject QmlMainWindow::lnksControl(const QString &cmd, const QJsonValue &value)
 {
     static const QStringList modes = {"smartfill", "memory", "ambient", "panorama", "original", "zoom", "stretch"};
@@ -2889,6 +2905,29 @@ QJsonObject QmlMainWindow::lnksControl(const QString &cmd, const QJsonValue &val
         if (!modes.contains(m))
             return {{"ok", false}, {"error", "Unknown picture mode."}};
         setLnksMode(m);
+        return {{"ok", true}};
+    }
+    if (cmd == "look") {
+        if (!lnks_look_hook)
+            return {{"ok", false}, {"error", "Looks could not be loaded in this engine."}};
+        float look[Lnks::LookCount];
+        Lnks::ParseLook(value.toObject(), look);
+        setLnksLook(look);
+        return {{"ok", true}};
+    }
+    if (cmd == "upscale") {
+        // how the 1080p picture is scaled to the screen: sharp (default), ultra (FSR), ultra_plus (FSRCNNX), fast
+        const QString u = value.toString();
+        if (u == "fast")
+            setVideoPreset(VideoPreset::Fast);
+        else if (u == "sharp")
+            setVideoPreset(VideoPreset::HighQuality);
+        else if (u == "ultra")
+            setVideoPreset(VideoPreset::HighQualitySpatial);
+        else if (u == "ultra_plus")
+            setVideoPreset(VideoPreset::HighQualityAdvancedSpatial);
+        else
+            return {{"ok", false}, {"error", "Unknown upscale choice."}};
         return {{"ok", true}};
     }
     if (!session)
@@ -5424,6 +5463,18 @@ renderer_backend_ready:
             }
         }
     }
+    this->lnks_look_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/LNKS_Look.glsl"));
+    if (this->lnks_look_hook) {
+        // the shader's live parameters, in the order of Lnks::LookNames
+        for (int i = 0; i < Lnks::LookCount; i++) {
+            const QByteArray name = QByteArray("lk_") + Lnks::LookNames[i];
+            for (int p = 0; p < this->lnks_look_hook->num_parameters; p++)
+                if (name == this->lnks_look_hook->parameters[p].name)
+                    lnks_look_data[i] = &this->lnks_look_hook->parameters[p].data->f;
+        }
+        QMutexLocker locker(&lnks_look_mutex);
+        lnks_look_dirty = true; // a look given on the command line is applied on the first frame
+    }
 
 
     switch (settings->GetPlaceboPreset()) {
@@ -7635,20 +7686,35 @@ void QmlMainWindow::render()
                                                fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
         }
     }
-    const struct pl_hook *active_hooks[] = {fsrcnnx_hook, nullptr};
+    // LNKS Looks: copy the latest values into the shader's live parameters (no recompile), skip the pass when neutral
+    if (lnks_look_hook) {
+        QMutexLocker locker(&lnks_look_mutex);
+        if (lnks_look_dirty) {
+            lnks_look_dirty = false;
+            bool any = false;
+            for (int i = 0; i < Lnks::LookCount; i++) {
+                if (lnks_look_data[i])
+                    *lnks_look_data[i] = lnks_look_pending[i];
+                any = any || fabsf(lnks_look_pending[i]) > 0.0005f;
+            }
+            lnks_look_on = any;
+        }
+    }
+    // upscaler first (it works on the luma plane), then the look, then the picture mode built from the graded picture
+    const struct pl_hook *active_hooks[3] = {nullptr, nullptr, nullptr};
+    int active_hook_count = 0;
     const struct pl_hook *lnks_hook = lnks_fill_mode >= 0 ? lnks_hooks[lnks_fill_mode] : nullptr;
-    if (!fsrcnnx_hook && lnks_hook) {
-        active_hooks[0] = lnks_hook;
+    if (fsrcnnx_hook)
+        active_hooks[active_hook_count++] = fsrcnnx_hook;
+    if (lnks_look_hook && lnks_look_on)
+        active_hooks[active_hook_count++] = lnks_look_hook;
+    if (lnks_hook)
+        active_hooks[active_hook_count++] = lnks_hook;
+    if (active_hook_count > 0) {
         params.hooks = active_hooks;
-        params.num_hooks = 1;
+        params.num_hooks = active_hook_count;
     }
     if (fsrcnnx_hook) {
-        params.hooks = active_hooks;
-        params.num_hooks = 1;
-        if (lnks_hook) {
-            active_hooks[1] = lnks_hook;
-            params.num_hooks = 2;
-        }
         switch (video_preset) {
         case VideoPreset::HighQualitySpatial:
             if (fsrcnnx_hook == fsr_hook)

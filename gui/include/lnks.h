@@ -26,6 +26,16 @@ namespace Lnks
 	QString Pipe();
 	void SetPipe(const QString &name);
 
+	// Looks: the colour grade LNKS CONSOLE asks for. Names and ranges match shaders/LNKS_Look.glsl
+	// (bright, contrast, sat, vib, shadow, warm, r, g, b from -1 to 1, sharp from 0 to 1; 0 leaves the picture alone).
+	constexpr int LookCount = 10;
+	extern const char *const LookNames[LookCount];
+	// "bright=0.1,contrast=0.2" (the --look option) into values; names it does not know are ignored.
+	void ParseLook(const QString &spec, float out[LookCount]);
+	void ParseLook(const QJsonObject &values, float out[LookCount]);
+	QString StartLook();
+	void SetStartLook(const QString &spec);
+
 	// One line on stdout: LNKS_EVENT {"event":...}. LNKS reads these from the engine's output.
 	void Event(const QString &name, const QJsonObject &extra = {});
 

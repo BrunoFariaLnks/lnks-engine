@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QStringList>
 
 #include <cstdio>
 
@@ -13,7 +14,47 @@ namespace
 	bool active = false;
 	QString start_mode;
 	QString pipe;
+	QString start_look;
+
+	float look_clamp(int index, double v)
+	{
+		const double lo = index == Lnks::LookCount - 1 ? 0.0 : -1.0; // sharp is the only one that starts at 0
+		if (!(v == v)) // not a number
+			return 0.0f;
+		return static_cast<float>(v < lo ? lo : (v > 1.0 ? 1.0 : v));
+	}
 }
+
+const char *const Lnks::LookNames[Lnks::LookCount] = {"bright", "contrast", "sat", "vib", "shadow", "warm", "r", "g", "b", "sharp"};
+
+void Lnks::ParseLook(const QString &spec, float out[LookCount])
+{
+	for (int i = 0; i < LookCount; i++)
+		out[i] = 0.0f;
+	const QStringList parts = spec.split(',', Qt::SkipEmptyParts);
+	for (const QString &part : parts) {
+		const int eq = part.indexOf('=');
+		if (eq <= 0)
+			continue;
+		const QString name = part.left(eq).trimmed();
+		bool ok = false;
+		const double v = part.mid(eq + 1).trimmed().toDouble(&ok);
+		if (!ok)
+			continue;
+		for (int i = 0; i < LookCount; i++)
+			if (name == QLatin1String(LookNames[i]))
+				out[i] = look_clamp(i, v);
+	}
+}
+
+void Lnks::ParseLook(const QJsonObject &values, float out[LookCount])
+{
+	for (int i = 0; i < LookCount; i++)
+		out[i] = look_clamp(i, values.value(QLatin1String(LookNames[i])).toDouble(0.0));
+}
+
+QString Lnks::StartLook() { return start_look; }
+void Lnks::SetStartLook(const QString &spec) { start_look = spec; }
 
 bool Lnks::Active() { return active; }
 void Lnks::SetActive(bool a) { active = a; }
