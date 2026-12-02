@@ -543,12 +543,14 @@ Item {
         }
 
         function onError(title, text) {
+            if (Chiaki.lnks) { Chiaki.lnksEvent("error", title + ": " + text); return; }
             errorTitleLabel.text = title;
             errorTextLabel.text = text;
             errorHideTimer.start();
         }
 
         function onRegistDialogRequested(host, ps5, duid) {
+            if (Chiaki.lnks) { Chiaki.lnksEvent("regist_requested"); return; }
             if(!duid)
                 showRegistDialog(host, ps5);
             else
