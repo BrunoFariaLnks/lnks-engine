@@ -116,14 +116,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish release lnks-v1
+      - name: Publish release lnks-v2
         if: github.ref == 'refs/heads/lnks'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view lnks-v1 --repo "${{ github.repository }}" 2>$null
+          gh release view lnks-v2 --repo "${{ github.repository }}" 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create lnks-v1 --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "LNKS Engine" --notes "Portable Windows x64 build of LNKS Engine for LNKS CONSOLE. Built from ${{ github.sha }}."
+            gh release create lnks-v2 --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "LNKS Engine" --notes "Portable Windows x64 build of LNKS Engine for LNKS CONSOLE. Built from ${{ github.sha }}."
           }
-          gh release upload lnks-v1 "${{ env.RELEASE_PACKAGE_PATH }}" --repo "${{ github.repository }}" --clobber
+          gh release upload lnks-v2 "${{ env.RELEASE_PACKAGE_PATH }}" --repo "${{ github.repository }}" --clobber

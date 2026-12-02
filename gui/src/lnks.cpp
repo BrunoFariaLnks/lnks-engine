@@ -35,7 +35,9 @@ void Lnks::Event(const QString &name, const QJsonObject &extra)
 {
 	QJsonObject o = extra;
 	o.insert("event", name);
-	const QByteArray line = "LNKS_EVENT " + QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n";
+	// LNKS shows these texts itself, so the original engine name never reaches the screen
+	QByteArray line = "LNKS_EVENT " + QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n";
+	line.replace("chiaki-ng", "LNKS Engine");
 	fwrite(line.constData(), 1, static_cast<size_t>(line.size()), stdout);
 	fflush(stdout);
 }

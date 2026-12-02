@@ -5032,7 +5032,8 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
             goto renderer_backend_ready;
         }
 
-        if (settings->GetVulkanStartupPending()) {
+        // LNKS closes the engine before its first frame on purpose (passcode, Stop), so that is not a Vulkan crash
+        if (settings->GetVulkanStartupPending() && !Lnks::Active()) {
             // The last launch closed before Vulkan showed a frame, which is how a crash inside the
             // Vulkan driver or a third-party Vulkan layer looks; keep OpenGL until switched back
             settings->SetRenderBackend(RenderBackend::OpenGL);
